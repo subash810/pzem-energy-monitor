@@ -1,0 +1,60 @@
+PZEM ENERGY MONITOR - WIRING
+Raspberry Pi 5 "peace-fair", 192.168.1.173 (user pi5)        updated 12-11-2026
+
+RULE: PZEM RX goes to a Pi TX pin, PZEM TX goes to a Pi RX pin.
+      Never swap the two data wires of a meter that works.
+
+METER 1 - before stabiliser (mains)        /dev/ttyAMA0  (UART0)   DB meter = 1
+  PZEM 5V   ->  Pi pin 2   (5V)
+  PZEM GND  ->  Pi pin 6   (GND)
+  PZEM RX   ->  Pi pin 8   (GPIO14, TXD0)
+  PZEM TX   ->  Pi pin 10  (GPIO15, RXD0)
+
+METER 2 - after stabiliser (to the AC)     /dev/ttyAMA2  (UART2)   DB meter = 2
+  PZEM 5V   ->  Pi pin 4   (5V)
+  PZEM GND  ->  Pi pin 9   (GND)
+  PZEM RX   ->  Pi pin 7   (GPIO4, TXD2)
+  PZEM TX   ->  Pi pin 29  (GPIO5, RXD2)
+
+METER 3 - third PZEM                       /dev/ttyAMA3  (UART3)   DB meter = 3
+  PZEM 5V   ->  Pi pin 2 or 4  (5V, shared with meter 1 or 2)
+  PZEM GND  ->  Pi pin 25  (GND)
+  PZEM RX   ->  Pi pin 24  (GPIO8, TXD3)
+  PZEM TX   ->  Pi pin 21  (GPIO9, RXD3)
+  (pin 26 next to it must stay free: the RX wire was there by mistake on 12-11)
+
+GND: any GND pin works: 6, 9, 14, 20, 25, 30, 34, 39
+5V:  only pins 2 and 4, so the third meter shares one of them
+The data pins (8/10, 7/29, 21/24) were checked from the Pi on 12-11-2026; the 5V and GND
+pins of meters 2 and 3 are the recommended ones - correct them here if others were used.
+
+HEADER (pin 1 = square pad, at the end away from the USB ports;
+        odd pins = inner row, even pins = outer row at the board edge)
+
+                         inner   outer
+                  3V3  [ 1]   [ 2]  5V       PZEM 1 5V  (+ PZEM 3 5V)
+                GPIO2  [ 3]   [ 4]  5V       PZEM 2 5V
+                GPIO3  [ 5]   [ 6]  GND      PZEM 1 GND
+   PZEM 2 RX    GPIO4  [ 7]   [ 8]  GPIO14   PZEM 1 RX
+   PZEM 2 GND     GND  [ 9]   [10]  GPIO15   PZEM 1 TX
+                        ...    ...
+   PZEM 3 TX    GPIO9  [21]   [22]  GPIO25
+               GPIO11  [23]   [24]  GPIO8    PZEM 3 RX
+   PZEM 3 GND     GND  [25]   [26]  GPIO7    keep free
+                        ...    ...
+   PZEM 2 TX    GPIO5  [29]   [30]  GND
+
+EACH PZEM ALSO NEEDS
+  - mains on its L/N screws (without it the meter does not answer at all)
+  - its current ring around the live wire it measures
+
+SETTINGS
+  Serial: 9600 baud, 8N1; Modbus address 0x01 on all three (factory default,
+          each meter has its own port so no address change is needed)
+  /boot/firmware/config.txt ([all] section):
+      dtparam=uart0=on
+      dtoverlay=uart2-pi5
+      dtoverlay=uart3-pi5
+  Poller (/etc/systemd/system/pzem-read.service):
+      ExecStart=/usr/bin/python3 -u /home/pi5/pzem_read.py 0.3 1=/dev/ttyAMA0 2=/dev/ttyAMA2 3=/dev/ttyAMA3
+  Check:  journalctl -u pzem-read -f   (one line a minute, about 200 readings per meter)

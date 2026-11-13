@@ -1,0 +1,44 @@
+#!/bin/bash
+# Installed as /usr/local/sbin/pzem-passwd. Sets or resets the password of the
+# Shut down / Restart / Start buttons on pzemWithGraph.php; no old password needed.
+#   Usage (on the Pi, over SSH or with a keyboard):  sudo pzem-passwd
+# Only a bcrypt hash is stored, in /etc/pzem_power.ini (owner www-data, mode 600), so the web
+# page can check the password and change it itself ("Change password" in the button popup).
+set -euo pipefail
+FILE=/etc/pzem_power.ini
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run it with sudo:  sudo pzem-passwd" >&2
+    exit 1
+fi
+
+read -rsp "New password for the web page buttons: " p1; echo
+read -rsp "Type it again: " p2; echo
+if [ "$p1" != "$p2" ]; then
+    echo "The two passwords are different. Nothing changed." >&2
+    exit 1
+fi
+if [ "${#p1}" -lt 4 ]; then  # same minimum as $MIN_PASS in pzemWithGraph.php
+    echo "Use at least 4 characters. Nothing changed." >&2
+    exit 1
+fi
+
+# the password goes to PHP on stdin (printf is a shell builtin), never on a command line
+hash=$(printf '%s' "$p1" | php -r 'echo password_hash(stream_get_contents(STDIN), PASSWORD_DEFAULT);')
+unset p1 p2
+case "$hash" in
+    '$2y$'*) ;;
+    *) echo "Could not make the password hash (is php installed?). Nothing changed." >&2; exit 1 ;;
+esac
+
+tmp=$(mktemp /etc/.pzem_power.XXXXXX)
+cat > "$tmp" <<EOF
+; Password of the Shut down / Restart / Start buttons on pzemWithGraph.php.
+; Only a hash is stored, never the password. Set or reset it over SSH:  sudo pzem-passwd
+[power]
+password_hash = $hash
+EOF
+chown www-data:www-data "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$FILE"
+echo "Password set. Use it for the Shut down / Restart / Start buttons on the Live tab."

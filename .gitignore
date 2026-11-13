@@ -1,0 +1,13 @@
+# Never commit logins or password hashes: they stay on the Pi (/etc/pzem_db.ini, /etc/pzem_power.ini)
+*.ini
+*.cnf
+db_users_grants*.sql
+.env
+# database dumps: the readings are private and stay on the PC (github_backup/db)
+db/
+*.sql.gz
+# spool files copied from the Pi (refused or waiting readings)
+*.csv
+*.csv.bad
+*.refused
+*.tmp

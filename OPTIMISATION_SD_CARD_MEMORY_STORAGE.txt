@@ -1,0 +1,473 @@
+PZEM ENERGY MONITOR - OPTIMISATION, MEMORY, STORAGE AND THE SD CARD
+Raspberry Pi 5 (8 GB) "peace-fair", 3 x PZEM-004T v3, MariaDB on a 32 GB micro SD card.
+Written 13-11-2026. All figures were measured on the Pi that day unless marked "estimate".
+
+CONTENTS
+  1. Summary: the critical points
+  2. The figures (measured 13-11-2026)
+  3. The SD card: why it is the critical part
+       3.1 Capacity: the database fills the card
+       3.2 Writes and wear
+       3.3 Power cuts
+       3.4 The card can simply die
+       3.5 Other things that write to the card
+  4. What we optimised, and why
+       A. Reading the meters
+       B. Writing to the SD card
+       C. Power cuts, stops and restarts
+       D. Database outages and full disks
+       E. Correct data (clock, order, corrupted readings)
+       F. The web page
+       G. Logging
+  5. Memory (RAM)
+  6. What is NOT done yet: recommendations, most important first
+  7. Commands to check the card, the database and the memory
+  8. Open points
+
+
+====================================================================================================
+1. SUMMARY: THE CRITICAL POINTS
+====================================================================================================
+
+* The SD card is the weakest part of the system. It holds the operating system, the database and the
+  spool files, and it is what a power cut or a worn-out card damages.
+
+* CAPACITY IS THE MOST URGENT LONG-TERM PROBLEM. Three meters at 0.3 s give about 868,000 readings a
+  day. At about 65 bytes per reading that is about 57 MB a day, 1.7 GB a month, 21 GB a year
+  (estimate, Pi running 24 hours a day). The card had 21 GB free on 13-11-2026: it is full in about
+  one year of non-stop running. Nothing deletes or shrinks old readings yet (section 6, points 1-2).
+
+* WRITES: one database transaction a minute instead of one per reading. Measured: about 236 KB written
+  to the card a minute (about 340 MB a day, 124 GB a year). Without batching it would have been
+  about 868,000 forced writes a day, one per reading.
+
+* POWER CUTS: the Pi is often switched off at the wall. The "Shut down" button on the admin page saves
+  everything and makes switching off safe. Without it, up to the last 60 s of readings are lost (more
+  while MariaDB is down), and every cut risks damage to the card's file system.
+
+* MEMORY IS NOT A PROBLEM: about 0.7 GB of 8 GB in use. MariaDB's cache (128 MB) is now smaller than
+  what the table will soon be; giving it 1 GB is the cheapest speed-up (section 6, point 3).
+
+* BACKUPS MUST LEAVE THE CARD: a dead card takes the database with it. A full dump of 13-11-2026 is
+  in github_backup/db on the PC (not in the Git repository); take new ones regularly (page ?admin ->
+  Backup) and keep them on a PC.
+
+
+====================================================================================================
+2. THE FIGURES (MEASURED 13-11-2026)
+====================================================================================================
+
+SD card
+  Card                         32 GB micro SD, 29.7 GB usable (mmcblk0)
+  Partitions                   /boot/firmware 512 MB (88 MB used); / 29.2 GB ext4, mounted noatime
+  Used / free on /             7.3 GB used, 21 GB free (27 %)
+  Writes, steady running       472 KB in 120 s = about 236 KB a minute, 25 write requests a minute
+                               (from /proc/diskstats; poller, MariaDB, logs, everything)
+  Swap on the card             none: swap is zram (2 GB, compressed in RAM, zstd), 0 MB used
+  TRIM                         fstrim.timer enabled (weekly)
+
+Database (MariaDB 11.8.6, InnoDB, table myapp.pzem_readings)
+  Readings                     858,926 at 10:54 (meter 1: 469,865, meter 2: 352,455, meter 3: 36,606)
+  Size on disk                 42.6 MB data + 13.5 MB index = 56.1 MB, so about 65 bytes a reading
+  Rate per meter               about 201 readings a minute (0.3 s interval): 289,000 a day
+  Rate, three meters           about 603 a minute: 868,000 a day if the Pi runs 24 h
+  Growth (estimate, 24 h/day)  about 57 MB a day, 1.7 GB a month, 21 GB a year
+  Settings                     innodb_buffer_pool_size 128 MB, innodb_flush_log_at_trx_commit 1,
+                               innodb_doublewrite ON, binary log OFF, innodb_file_per_table ON
+  Spool folder                 /var/lib/pzem/spool: 4.6 MB (21 *.csv.bad files, see section 8)
+
+Memory (8 GB)
+  In use                       678 MB used, 7.4 GB available
+  MariaDB                      222 MB (most of it the 128 MB InnoDB buffer pool)
+  Poller (pzem_read.py)        29 MB
+  Apache + PHP                 about 18 MB per worker process (Apache keeps several idle workers)
+
+Logs
+  systemd journal              persistent on the card (/var/log/journal), 8 MB
+  Apache                       /var/log/apache2, rotated daily by logrotate, a few hundred KB
+
+
+====================================================================================================
+3. THE SD CARD: WHY IT IS THE CRITICAL PART
+====================================================================================================
+
+3.1 Capacity: the database fills the card
+-----------------------------------------
+The poller saves every reading: 0.3 s apart, three meters, about 868,000 rows a day when the Pi runs
+around the clock. Each row is small (about 65 bytes with its share of the index), but the numbers add
+up:
+
+    per day     about 868,000 rows   x 65 bytes  = about 57 MB
+    per month   about 26 million rows             = about 1.7 GB
+    per year    about 317 million rows            = about 21 GB    <- the card's free space on 13-11
+
+What happens when the card is full:
+  - MariaDB cannot write any more and the poller's saves fail. The poller keeps the readings in RAM
+    (up to 108,000 readings = 3 hours of three meters) and does NOT write spool files while less than
+    200 MB is free (so it never fills the card itself). After 3 hours the oldest readings in RAM are
+    dropped, with an error in the log.
+  - The operating system also needs free space (updates, logs). A completely full root file system
+    can stop services from starting and makes the Pi hard to repair.
+
+Things to know before fixing it:
+  - DELETE does not make the database file smaller. InnoDB keeps the freed space inside the table's
+    file (myapp/pzem_readings.ibd) and reuses it for new rows. So deleting old rows stops the growth,
+    but "df" will not show more free space.
+  - Shrinking the file needs a rebuild (OPTIMIZE TABLE or ALTER TABLE ... FORCE). A rebuild writes a
+    full new copy first, so it needs free space at least as big as the table. Do it while there is
+    still room, never when the card is nearly full.
+  - The Pi is not always on (on 11 Nov it ran only a few minutes), so real growth is slower than the
+    24-hour estimate. Check the real growth with the commands in section 7.
+
+The fixes are in section 6: keep raw readings only for a limited time and keep minute averages
+instead, compress the table, read less often, or move the database to an SSD.
+
+3.2 Writes and wear
+-------------------
+Flash memory wears out with writes. An SD card has no wear report the Pi can read, and cheap cards
+have no endurance rating, so the safe approach is to write as little and as rarely as possible.
+
+What we did (details in section 4.B):
+  - one transaction a minute instead of one per reading: 1,440 commits a day instead of about 868,000;
+  - no swap on the card (zram instead);
+  - noatime: reading a file does not write its access time;
+  - one log line a minute instead of one per reading;
+  - spool files only while MariaDB is down, and only every 10 minutes.
+
+Measured result: about 236 KB a minute written to the card. The table itself grows by about 39 KB a
+minute (603 rows x 65 bytes); the rest is how a crash-safe database works (redo log, doublewrite
+buffer, index pages) plus logs. That is about 340 MB a day, or 124 GB a year.
+
+What it means (estimate): even small cards can usually take many times their own size in writes, so
+at this rate wear alone should take years. But inside the card, small writes are amplified (the card
+rewrites whole blocks), and cheap cards vary a lot. Treat the card as something that WILL fail one
+day: use a "high endurance" card, keep backups off the card, and consider an SSD (section 6).
+
+Do NOT "save writes" by turning off innodb_doublewrite or setting innodb_flush_log_at_trx_commit to 0
+or 2. With one commit a minute they cost little, and they are what keeps the database readable after
+a power cut (section 3.3).
+
+3.3 Power cuts
+--------------
+The Pi is usually switched off at the wall. A cut in the middle of a write can leave a damaged file
+or, at worst, a damaged file system. What protects the data now:
+  - The "Shut down" button (page ?admin): stops the poller, which saves its RAM buffer to MariaDB;
+    stops MariaDB; then flushes every pending write to the card (sync). The page then says
+    "Services stopped. Safe to switch off the power." Nothing is lost and nothing is being written.
+  - Without Shut down: the readings still in RAM are lost (up to the last 60 s; up to 10 min while
+    MariaDB is down). The database stays consistent because of the redo log + doublewrite buffer
+    (InnoDB's crash recovery runs at the next start), and ext4's journal protects the file system.
+  - Spool files are written so that a cut can never leave a half file that looks complete (section
+    4.C4).
+  - Fewer writes means less time in which a write is happening: one commit a minute instead of three
+    a second.
+Better still: a small UPS or power-bank HAT for the Pi, so a cut gives it time to shut down by itself.
+
+3.4 The card can simply die
+---------------------------
+SD cards fail without warning, often by becoming read-only or unreadable. Then the operating system
+AND every reading are gone together. The only protection is a copy somewhere else:
+  - the database dump of 13-11-2026 (858,926 readings) in github_backup/db on the PC, kept out of the
+    Git repository because the readings are private;
+  - the page's backup (?admin -> Backup): one day, or the whole table, as .sql.gz;
+  - from a PC: curl -o pzem_full.sql.gz "http://192.168.1.173/pzemWithGraph.php?backup=full"
+    (about 7.3 MB on 13-11-2026; it grows with the table).
+A Git repository is for the code, not for the readings: a dump committed once stays in the history
+forever, and the readings are private. Keep regular dumps on a PC or a USB drive.
+
+3.5 Other things that write to the card
+---------------------------------------
+  - systemd journal: persistent, 8 MB now. journald caps itself (by default at 10 % of the file
+    system, at most 4 GB); a lower cap is optional (section 6, point 7).
+  - Apache access log: rotated daily, a few hundred KB.
+  - apt (daily update checks and upgrades), dpkg and man-db timers: occasional writes.
+  - The spool folder: 4.6 MB of refused readings (section 8).
+  - fstrim runs weekly: it tells the card which blocks are free, which helps its wear levelling.
+
+
+====================================================================================================
+4. WHAT WE OPTIMISED, AND WHY
+====================================================================================================
+Each item: the problem, what we changed, the result.
+
+A. READING THE METERS
+---------------------
+A1. One reading a minute was too few
+    Problem: the first version read the meter every 60 s; short power spikes were never seen.
+    Change:  the interval is 0.3 s. A PZEM-004T can be read about every 200 ms; 300 ms leaves room.
+    Result:  about 201 readings a minute per meter, 0 bad replies.
+
+A2. The real interval drifted
+    Problem: the old loop did its work and then slept the full interval, so each gap was the interval
+             plus the work time, and uneven.
+    Change:  fixed-rate schedule: each reading is due exactly one interval after the previous one was
+             due. A late reading does not make the loop rush to catch up.
+    Result:  an even 0.3 s rhythm.
+
+A3. A missed reply cost a whole second
+    Problem: the serial port waited up to 1 s for an answer.
+    Change:  the wait is 0.2 s (a normal 25-byte reply at 9600 baud takes 35-70 ms).
+    Result:  a missed reply costs one reading, not three.
+
+A4. The database could stop the meter reading
+    Problem: reading and saving were one loop: a slow or absent MariaDB (up to 3 s per reconnect)
+             stopped the readings.
+    Change:  separate threads. One reader per meter only talks to its meter and puts readings in a
+             queue; one writer does all database and file work, once a minute.
+    Result:  the meters are read on time whatever the database does.
+
+A5. Three meters at the same time
+    Problem: meters sharing one serial line would have to take turns.
+    Change:  each PZEM has its own UART (UART0, UART2, UART3 on the Pi 5) and its own reader thread.
+    Result:  all three are read every 0.3 s, in parallel.
+
+B. WRITING TO THE SD CARD
+-------------------------
+B1. One forced write per reading
+    Problem: the first version did one INSERT and one commit per reading. Each commit forces MariaDB
+             to write to the card. At 0.3 s x 3 meters that would be about 868,000 forced writes a
+             day: heavy wear, and a write in progress almost all the time (the worst moment for a
+             power cut).
+    Change:  readings collect in RAM and are saved once a minute in ONE transaction (one INSERT of
+             about 600 rows, one commit).
+    Result:  1,440 commits a day, the same as the old one-reading-a-minute system, for 600 times the
+             data. Measured: about 236 KB a minute written to the card in total.
+
+B2. Writes the system did not need
+    - no swap on the card: the Pi uses zram (compressed swap in RAM);
+    - the root file system is mounted noatime (reading a file does not write to the card);
+    - one log line a minute instead of one per reading (section G).
+
+B3. Spool files only when needed
+    While MariaDB is up nothing is written besides the database. Only while it is down do the readings
+    go to a spool file, and only every 10 minutes (SPOOL_EVERY = 600 s).
+
+C. POWER CUTS, STOPS AND RESTARTS
+---------------------------------
+C1. The RAM buffer was lost on every stop
+    Problem: systemd stops a service with SIGTERM; by default Python dies at once and the buffer is
+             lost on every restart, update or clean shutdown.
+    Change:  the poller catches SIGTERM and Ctrl-C, stops reading, and saves everything (to MariaDB,
+             or to a spool file if it is down). TimeoutStopSec=30 gives it time; After=mariadb.service
+             makes systemd stop the poller BEFORE MariaDB at shutdown, so the last save still works.
+    Result:  a clean stop, restart or shutdown loses nothing.
+
+C2. Switching off at the wall
+    Change:  the admin page's "Shut down" button (section 3.3). "Start" brings everything back without
+             a reboot; "Stop reading" stops only the poller.
+    Result:  with Shut down first, switching off loses nothing.
+
+C3. Readings lost on a power cut
+    What is lost now: what is still in RAM, up to the last 60 s (FLUSH_EVERY), or up to 10 min while
+    MariaDB is down (SPOOL_EVERY). A shorter FLUSH_EVERY loses less but writes more often: 60 s is
+    the balance we chose.
+
+C4. A power cut while a spool file is written
+    Change:  a spool file is written under a .tmp name, forced onto the card (fsync), renamed to .csv,
+             and the folder is forced onto the card too. A .tmp file found at start-up keeps its
+             complete lines and skips the cut-off one. Every line is checked before it is loaded.
+    Result:  at most the last, half-written line is lost.
+
+D. DATABASE OUTAGES AND FULL DISKS
+----------------------------------
+D1. Readings thrown away while MariaDB was down
+    Change:  they stay in RAM; after 10 minutes they go to a spool file in /var/lib/pzem/spool. Every
+             minute, and at start-up, the writer tries the database; spool files are loaded first,
+             oldest first, and a file is deleted only after MariaDB confirmed the save.
+    Result:  no readings lost during an outage while the power stays on.
+
+D2. The connection broke when MariaDB restarted
+    Change:  the writer checks the connection before every save and reconnects if needed.
+
+D3. One bad file or one bad reading could block everything
+    Problem: on 3 Nov a corrupted reply (6080.9 V, PF 39.73, see E3) was refused by MariaDB's strict
+             mode, and with it the whole batch: up to 10 minutes of good readings of every meter.
+    Before:  the version of 31-10 renamed a refused spool file to .bad so newer files were not blocked;
+             that is where the 21 .bad files of 3-10 Nov come from (section 8).
+    Change:  impossible readings are dropped before saving (E3). Should MariaDB still refuse a batch,
+             its rows are saved one by one in the same transaction and only the refused ones go to a
+             .refused file (kept for a look by hand, never loaded again).
+    Result:  one bad reading costs that reading only, not 10 minutes of every meter.
+
+D4. A long outage could fill the card or the RAM
+    Change:  no spool file is written when the card has less than 200 MB free (MIN_FREE_MB). The
+             readings then stay in RAM, at most 108,000 (MAX_PENDING: 3 hours of three meters, about
+             35 MB); beyond that the oldest are dropped, with an error in the log.
+    Result:  the poller itself can never fill the card or the memory.
+
+E. CORRECT DATA (CLOCK, ORDER, CORRUPTED READINGS)
+--------------------------------------------------
+E1. Times with batching
+    Problem: with one save a minute, a time set by the database would be the save time, the same for
+             600 rows.
+    Change:  the poller sends the time each reading was taken; the column is DATETIME(3), to the
+             millisecond.
+
+E2. The clock after a power cut (no RTC battery)
+    Problem: the Pi 5 has a real-time clock but no battery fitted, so after a power cut it starts with
+             the last saved time (minutes or days behind) and jumps when it reaches a time server.
+             Readings taken before the jump got wrong times (fixed once with fix_clock_jumps.sql on
+             2 Nov).
+    Change:  until systemd-timesyncd confirms the time, readings are held with the monotonic clock
+             (which never jumps) and stamped once the clock is right; after 30 minutes without a time
+             server (CLOCK_WAIT) the clock is used as it is.
+    Better:  fit the official Pi 5 RTC battery; then the time is right from the start.
+
+E3. Corrupted readings that pass the checksum
+    Problem: a reply can pass the CRC check and still hold impossible values (3 Nov: 6080.9 V,
+             2,799,639 A, PF 39.73).
+    Change:  the reply's length, function code, byte count and address are checked too, and readings
+             outside fixed limits (400 V, 120 A, 30 kW, PF 1, ...) are dropped and logged.
+
+E4. Rows in time order
+    The History and Graph views sort by row id, and the Graph works out energy from one row to the
+    next. Older data always goes in first (spool files oldest first, then RAM), so ids follow time.
+
+F. THE WEB PAGE
+---------------
+F1. The Graph never sends every reading: the server groups them into at most 400 time buckets
+    (MIN / MAX / AVG each), so a month is about as cheap to draw as an hour. Single readings are sent
+    only for windows of 5 minutes or less.
+F2. All queries use the index (meter, recorded_at) or the primary key; History reads 10 rows a page.
+F3. The Live view asks once a minute for the new rows only (at most 200); History and Graph refresh
+    every 10 minutes.
+F4. The backup is made by mariadb-dump and gzipped on the way to the browser, so even a big table never
+    sits in the Pi's memory or on its card.
+
+G. LOGGING
+----------
+G1. The poller writes one summary line a minute (readings and bad replies per meter, rows saved, the
+    latest values), and a problem at most once every 10 s, instead of one line per reading (which would
+    be about 868,000 lines a day). See it with: journalctl -u pzem-read -f
+
+
+====================================================================================================
+5. MEMORY (RAM)
+====================================================================================================
+The Pi has 8 GB; about 0.7 GB is in use and 7.4 GB is available. Memory is not a limit.
+
+  MariaDB      222 MB, most of it the InnoDB buffer pool (128 MB, the default). The buffer pool is the
+               database's cache: what is in it is read from RAM, the rest from the card.
+  Poller       29 MB. Its RAM buffer normally holds at most one minute of readings (about 600). While
+               MariaDB is down it holds up to 108,000 readings (about 35 MB) before dropping the oldest.
+  Apache/PHP   about 18 MB per worker. The backup streams, so a large download does not use more.
+  Swap         zram, 2 GB, compressed in RAM, unused. There is no swap on the card.
+
+The one thing to change: the table (56 MB now) will outgrow the 128 MB buffer pool within a few days of
+non-stop running. Then long Graph periods, Aggregation over "all" and the History page count read from
+the card and get slower. With 7 GB free, 1 GB for the buffer pool costs nothing (section 6, point 3).
+
+
+====================================================================================================
+6. WHAT IS NOT DONE YET: RECOMMENDATIONS, MOST IMPORTANT FIRST
+====================================================================================================
+None of these have been made on the Pi. Test each one first; the SQL below is a starting point, not a
+tested script.
+
+1. Watch the free space (now)
+   Check once a week:  df -h /   and the table size (section 7). Act while more than about 5 GB is
+   free: a table rebuild needs free space as big as the table.
+
+2. Keep raw readings for a limited time, keep minute averages forever (most effective)
+   Every 0.3 s reading is useful for recent days; for older periods, one row a minute per meter is
+   plenty. Size: 3 meters x 1,440 minutes = 4,320 rows a day, about 0.3 MB a day, about 0.1 GB a year,
+   instead of 21 GB a year.
+   Sketch:
+     CREATE TABLE pzem_minute (
+       meter TINYINT UNSIGNED NOT NULL, minute DATETIME NOT NULL, n SMALLINT UNSIGNED NOT NULL,
+       voltage_avg DECIMAL(6,1), voltage_min DECIMAL(6,1), voltage_max DECIMAL(6,1),
+       current_avg DECIMAL(8,3), power_avg DECIMAL(9,1), power_min DECIMAL(9,1), power_max DECIMAL(9,1),
+       energy_wh_last INT UNSIGNED, frequency_avg DECIMAL(4,1), pf_avg DECIMAL(3,2),
+       PRIMARY KEY (meter, minute)) ENGINE=InnoDB;
+     -- once a day: summarise the finished minutes since the last run, then delete raw rows older than
+     -- 30 days in small steps (one huge DELETE holds locks and writes a lot at once).
+     -- "meter IN (1, 2, 3)" lets MariaDB use the (meter, recorded_at) index instead of reading the table.
+     SET @from = (SELECT COALESCE(MAX(minute), '2000-01-01') FROM pzem_minute);
+     INSERT IGNORE INTO pzem_minute SELECT meter, DATE_FORMAT(recorded_at, '%Y-%m-%d %H:%i:00'), COUNT(*),
+       AVG(voltage), MIN(voltage), MAX(voltage), AVG(current), AVG(power), MIN(power), MAX(power),
+       MAX(energy_wh), AVG(frequency), AVG(pf)
+       FROM pzem_readings
+       WHERE meter IN (1, 2, 3) AND recorded_at >= @from
+         AND recorded_at < DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:00')
+       GROUP BY meter, DATE_FORMAT(recorded_at, '%Y-%m-%d %H:%i:00');
+     DELETE FROM pzem_readings
+       WHERE meter IN (1, 2, 3) AND recorded_at < NOW() - INTERVAL 30 DAY LIMIT 10000;  -- repeat until 0 rows
+   (Readings loaded late from a spool file into minutes already summarised are not added again: a
+   known gap of this sketch.)
+   Needed as well: the page (Graph, Aggregation, History) must read pzem_minute for periods older than
+   30 days, or they show nothing there; the pzem user needs rights on the new table; a systemd timer
+   runs it daily. Remember: the deleted space is reused, the file does not shrink (section 3.1).
+
+3. Give MariaDB 1 GB of cache (easy, safe)
+     /etc/mysql/mariadb.conf.d/60-pzem.cnf:
+       [mysqld]
+       innodb_buffer_pool_size = 1G
+     then: sudo systemctl restart mariadb
+   Faster pages once the table is bigger than 128 MB; no extra writes.
+
+4. Compress the table (about half the size, estimate)
+   MariaDB here has the lz4 compression provider loaded. Page compression (for example
+   innodb_compression_algorithm = lz4 and ALTER TABLE pzem_readings PAGE_COMPRESSED=1) rebuilds the
+   table, which needs free space as big as the table and takes a while. Try it on a copy first and
+   measure the gain.
+
+5. Read less often if 0.3 s is not needed
+   The interval is the first number in pzem-read.service (0.3). At 1 s the growth drops by about 70 %
+   (about 17 MB a day instead of 57 MB); at 5 s by about 94 %.
+
+6. Move the database off the SD card (best long-term)
+   A USB 3 SSD, or an NVMe SSD on the Pi 5's PCIe connector, is faster, far more durable and much
+   bigger. Move /var/lib/mysql (or the whole system) to it.
+
+7. Optional: fewer log writes
+   Cap the journal (in /etc/systemd/journald.conf: SystemMaxUse=50M), or keep logs in RAM with
+   log2ram. Small gains; the database is by far the biggest writer.
+
+8. Hardware: a high-endurance SD card, the official Pi 5 RTC battery (correct time after a power cut),
+   and a small UPS / power-bank HAT (time to shut down cleanly on a power cut).
+
+9. Regular backups off the card: a full dump at least weekly (page ?admin -> Backup, or curl), kept on
+   a PC or USB drive.
+
+
+====================================================================================================
+7. COMMANDS TO CHECK THE CARD, THE DATABASE AND THE MEMORY
+====================================================================================================
+Free space on the card:
+    df -h /
+Size of the database files (needs sudo):
+    sudo du -sh /var/lib/mysql /var/lib/mysql/myapp
+Rows and size of the table:
+    sudo mariadb -e "SELECT table_rows, ROUND((data_length+index_length)/1048576) AS mb,
+                     ROUND(data_free/1048576) AS free_mb FROM information_schema.tables
+                     WHERE table_schema='myapp' AND table_name='pzem_readings'"
+Readings per day and meter (shows the real growth):
+    sudo mariadb myapp -e "SELECT DATE(recorded_at) d, meter, COUNT(*) FROM pzem_readings
+                           WHERE recorded_at >= CURDATE() - INTERVAL 7 DAY GROUP BY d, meter"
+How much is written to the card (field 10 = sectors of 512 bytes written since boot):
+    awk '$3=="mmcblk0"{print $10/2/1024 " MB written since boot"}' /proc/diskstats
+    (read it twice, some minutes apart, and subtract)
+Memory:
+    free -m
+    ps -eo rss,comm --sort=-rss | head
+Logs:
+    journalctl --disk-usage
+    journalctl -u pzem-read -f
+Spool folder (readings waiting for, or refused by, MariaDB):
+    ls -l /var/lib/pzem/spool
+
+
+====================================================================================================
+8. OPEN POINTS
+====================================================================================================
+- Refused readings of 3-10 Nov: 21 *.csv.bad files in /var/lib/pzem/spool (4.6 MB), refused because
+  of the corrupted readings described in 4.E3. They hold 77,151 usable readings (and 29 corrupted ones
+  that are left out). recover_rejected.py can load 72,853 of them back; one file of 4,298 readings has
+  no free id range to go into. Run it on the Pi as pi5, in the folder holding it:
+      python3 recover_rejected.py            check only, changes nothing
+      python3 recover_rejected.py --apply    load them
+- Nothing deletes old readings yet: see section 6, points 1-2.
+- The page's backup address (?backup=full) needs no password: anyone on the network can download every
+  reading.
+- The admin page uses plain http: its password crosses the local network unencrypted.
+- No RTC battery and no UPS (section 6, point 8).

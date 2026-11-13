@@ -1,0 +1,8 @@
+# Started by pzem-power.path; stops, starts or restarts MariaDB and the poller. Never touches Apache or the Pi itself.
+# Logs:  journalctl -u pzem-power
+[Unit]
+Description=Stop, start or restart the PZEM services on request from the web page
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pzem-power

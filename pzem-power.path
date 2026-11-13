@@ -1,0 +1,12 @@
+# Watches for the requests pzemWithGraph.php drops when its Shut down / Restart / Start button is used,
+# and runs pzem-power.service (as root) to carry them out.
+# Install on the Pi:  see install.sh
+[Unit]
+Description=Watch for service requests from the PZEM web page
+
+[Path]
+PathExistsGlob=/run/pzem-ctl/*.req
+Unit=pzem-power.service
+
+[Install]
+WantedBy=multi-user.target

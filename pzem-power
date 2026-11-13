@@ -1,0 +1,48 @@
+#!/bin/bash
+# Installed as /usr/local/sbin/pzem-power, run as root by pzem-power.service when
+# pzemWithGraph.php drops a request file into /run/pzem-ctl. Only these four requests exist:
+#   stop-reading.req  stop only the poller (it saves its buffered readings first): the meter is no
+#                     longer read, MariaDB and the web pages keep working
+#   stop.req          stop the poller (it saves its buffered readings first), then MariaDB,
+#                     then flush everything to the SD card: after this it is safe to switch the power off
+#   start.req         start MariaDB, then the poller (which first loads any spooled readings)
+#   restart.req       stop the poller, restart MariaDB, start the poller (starts whichever was stopped)
+# Anything else in the folder is ignored. Apache and the Pi itself are never stopped from here.
+DIR=/run/pzem-ctl
+
+action=
+for a in stop stop-reading restart start; do  # if several are waiting, stopping wins
+    if [ -e "$DIR/$a.req" ]; then action=$a; break; fi
+done
+rm -f -- "$DIR"/*.req
+
+case "$action" in
+    stop-reading)
+        echo "stop-reading: stopping the poller only (saves its buffer); MariaDB keeps running"
+        systemctl stop pzem-read
+        ;;
+    stop)
+        echo "stop: stopping the poller (saves its buffer), then MariaDB"
+        systemctl stop pzem-read
+        systemctl stop mariadb
+        sync
+        ;;
+    start)
+        echo "start: starting MariaDB, then the poller"
+        systemctl reset-failed mariadb pzem-read 2>/dev/null
+        systemctl start mariadb
+        systemctl start pzem-read
+        ;;
+    restart)
+        echo "restart: stopping the poller (saves its buffer), restarting MariaDB, starting the poller"
+        systemctl stop pzem-read
+        systemctl reset-failed mariadb pzem-read 2>/dev/null
+        systemctl restart mariadb
+        systemctl start pzem-read
+        ;;
+    *)
+        echo "no known request found, nothing done"
+        exit 0
+        ;;
+esac
+echo "now: mariadb $(systemctl is-active mariadb), pzem-read $(systemctl is-active pzem-read)"

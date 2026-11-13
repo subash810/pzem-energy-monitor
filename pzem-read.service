@@ -1,0 +1,30 @@
+# systemd unit for the PZEM poller.
+# Install on the Pi:  sudo cp pzem-read.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now pzem-read
+# Logs:               journalctl -u pzem-read -f
+[Unit]
+Description=PZEM-004T poller, stores readings in MariaDB
+# also orders the shutdown: this poller stops (and saves its buffer) before MariaDB does
+After=network.target mariadb.service
+Wants=mariadb.service
+
+[Service]
+Type=simple
+User=pi5
+Group=dialout
+WorkingDirectory=/home/pi5
+# a reading of each meter every 0.3 s; saved to MariaDB once a minute, or to /var/lib/pzem/spool while it is down.
+# meter 1 = before the stabiliser, the mains (UART0, pins 8/10); meter 2 = after it, feeding the AC
+# (UART2 from dtoverlay=uart2-pi5, pins 7/29); meter 3 = the third PZEM (UART3 from dtoverlay=uart3-pi5,
+# Pi TX pin 24 -> PZEM RX, Pi RX pin 21 <- PZEM TX)
+ExecStart=/usr/bin/python3 -u /home/pi5/pzem_read.py 0.3 1=/dev/ttyAMA0 2=/dev/ttyAMA2 3=/dev/ttyAMA3
+# creates /var/lib/pzem owned by the user above; the spool folder lives in it
+StateDirectory=pzem
+# on stop the poller first saves its buffered readings
+TimeoutStopSec=30
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
