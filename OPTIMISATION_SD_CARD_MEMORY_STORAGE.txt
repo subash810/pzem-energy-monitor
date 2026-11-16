@@ -369,6 +369,11 @@ tested script.
    free: a table rebuild needs free space as big as the table.
 
 2. Keep raw readings for a limited time, keep minute averages forever (most effective)
+   WRITTEN 16-11-2026, NOT INSTALLED YET: pzem_archive.py (README section 8) keeps 3 months on the Pi in daily
+   partitions, copies every day to Amazon S3 as Parquet, and drops a day only after S3 holds an exact copy.
+   Dropping a partition deletes its file, so unlike DELETE the space comes back at once (section 3.1). With
+   3 months kept the table stays at about 5 GB at most (24 h/day). The minute averages below are still a
+   good idea, so long Graph periods keep working on the Pi after 3 months.
    Every 0.3 s reading is useful for recent days; for older periods, one row a minute per meter is
    plenty. Size: 3 meters x 1,440 minutes = 4,320 rows a day, about 0.3 MB a day, about 0.1 GB a year,
    instead of 21 GB a year.
@@ -466,7 +471,8 @@ Spool folder (readings waiting for, or refused by, MariaDB):
   no free id range to go into. Run it on the Pi as pi5, in the folder holding it:
       python3 recover_rejected.py            check only, changes nothing
       python3 recover_rejected.py --apply    load them
-- Nothing deletes old readings yet: see section 6, points 1-2.
+- Nothing deletes old readings yet: see section 6, points 1-2. pzem_archive.py (16-11-2026) does it once
+  installed (install_archive.sh), after S3 is set up.
 - The page's backup address (?backup=full) needs no password: anyone on the network can download every
   reading.
 - The admin page uses plain http: its password crosses the local network unencrypted.

@@ -1,0 +1,34 @@
+; Settings of pzem_archive.py: daily partitions, a copy of every day in Amazon S3, days older than 3 months
+; dropped from the Pi once S3 holds an exact copy.
+;
+; Installed as /etc/pzem_s3.ini by install_archive.sh (owner root, group pzem-archive, mode 640).
+; Once filled in it holds the S3 secret key: never put that copy in Git (*.ini is in .gitignore).
+; After a change:  sudo pzem-archive check
+;
+; Until [s3] is filled in, the job only adds partitions: nothing is uploaded and nothing is dropped.
+
+[s3]
+; AWS region of the bucket, e.g. ap-south-1 (Mumbai). May be left empty when the bucket link below names it.
+region =
+; The bucket: its name, s3://name/folder, or the https link of the bucket or folder copied from the S3 console.
+bucket =
+; Folder in the bucket for this Pi's files (optional; a folder in the bucket link is used when this is empty).
+prefix = pzem/peace-fair
+; Access key of an IAM user that may only write and read under that folder, and not delete (README section 8).
+; Leave both empty to use the AWS settings of the user running the job instead.
+access_key_id =
+secret_access_key =
+
+[archive]
+; Readings older than this many months are dropped from the Pi (only after S3 holds an exact copy).
+keep_months = 3
+; At most this many days dropped per run; the timer runs every hour. 0 = never drop.
+drops_per_run = 1
+; The Pi's time zone must be this one; readings carry the Pi's local time, so this makes a partition an Indian day.
+timezone = Asia/Kolkata
+; Time servers asked directly before anything is changed (one answer is enough). "off" switches this check off.
+ntp_servers = in.pool.ntp.org, time.google.com, time.cloudflare.com
+
+[db]
+database = myapp
+unix_socket = /run/mysqld/mysqld.sock

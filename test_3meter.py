@@ -9,6 +9,7 @@ real table."""
 import collections
 import glob
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -24,6 +25,13 @@ def check(name, ok, detail=""):
     print(("ok    " if ok else "FAIL  ") + name + (f"  ({detail})" if detail else ""))
     if not ok:
         FAILED.append(name)
+
+
+def temporary_ddl(ddl):
+    """SHOW CREATE TABLE's statement as one for a TEMPORARY table. A temporary table cannot have partitions, so
+    the daily partitions pzem_archive.py makes (PARTITION BY ..., up to the end) are left out."""
+    ddl = re.split(r"\s*(?:/\*!\d+\s*)?\bPARTITION BY\b", ddl, maxsplit=1)[0]
+    return ddl.replace("CREATE TABLE", "CREATE TEMPORARY TABLE", 1)
 
 
 def frame(addr, regs, nbytes=20, func=0x04):
@@ -135,7 +143,7 @@ def test_database():
         if not ddl.startswith("CREATE TABLE `pzem_readings`"):
             check("database test: definition of pzem_readings as expected", False, ddl[:60])
             return
-        cur.execute(ddl.replace("CREATE TABLE", "CREATE TEMPORARY TABLE", 1))
+        cur.execute(temporary_ddl(ddl))
         cur.execute("SELECT COUNT(*) FROM pzem_readings")
         if cur.fetchone()[0] != 0:  # never write unless this connection surely sees the empty temporary table
             check("database test uses an empty temporary table", False)

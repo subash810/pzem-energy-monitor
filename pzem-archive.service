@@ -1,0 +1,27 @@
+# systemd unit: one run of pzem_archive.py (daily partitions, copy to S3, drop of days older than 3 months).
+# Started every hour by pzem-archive.timer; install_archive.sh installs both.
+# Logs:  journalctl -u pzem-archive        By hand:  sudo pzem-archive status | check | run --dry-run
+[Unit]
+Description=PZEM readings: daily partitions, copy to S3, drop days older than 3 months
+After=mariadb.service network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pzem-archive
+Group=pzem-archive
+# MariaDB login over its socket as user pzem-archive (unix_socket): no password anywhere.
+# Settings and the S3 key: /etc/pzem_s3.ini (root:pzem-archive, mode 640)
+ExecStart=/opt/pzem-archive/bin/python3 -u /usr/local/lib/pzem/pzem_archive.py run
+# behind the poller and the web page: lowest CPU and disk priority
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=1G
+TimeoutStartSec=1h
+# it writes no files of its own: only to MariaDB (socket) and S3 (network)
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal

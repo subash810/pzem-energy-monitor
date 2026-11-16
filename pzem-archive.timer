@@ -1,0 +1,15 @@
+# Runs pzem-archive.service every hour. Every run first checks the clock and does nothing until it is trusted;
+# then it adds partitions, uploads finished days to S3, and drops at most one day older than 3 months.
+# Persistent=true: an hour missed while the Pi was switched off is run at the next boot.
+# Install: install_archive.sh (sudo systemctl enable --now pzem-archive.timer)   See: systemctl list-timers pzem-archive
+[Unit]
+Description=Run pzem-archive every hour (partitions, S3 copy, drop after 3 months)
+
+[Timer]
+OnBootSec=10min
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

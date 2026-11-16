@@ -80,7 +80,12 @@ All code files sit side by side on purpose: the installers expect them in their 
 | `pzem-power.service` | `/etc/systemd/system/` | Runs `pzem-power` once per request |
 | `pzem-ctl.conf` | `/etc/tmpfiles.d/` | Creates `/run/pzem-ctl` (root:www-data, 0770) at every boot |
 | `config.txt` | `/boot/firmware/config.txt` | Pi boot configuration; the 3 UART lines are at the end |
-| `schema.sql` | database `myapp` | Table `pzem_readings`, structure only |
+| `schema.sql` | database `myapp` | Tables `pzem_readings` (daily partitions) and `pzem_archive`, structure only |
+| `pzem_archive.py` | `/usr/local/lib/pzem/` (command `pzem-archive`) | Daily partitions, a copy of every day in S3 (Parquet), days older than 3 months dropped after checking S3 (section 8). **Not installed yet** |
+| `pzem-archive.service`, `pzem-archive.timer` | `/etc/systemd/system/` | Run `pzem_archive.py run` every hour |
+| `pzem_s3.ini.example` | `/etc/pzem_s3.ini` | Its settings: S3 region, bucket, key; 3 months; time zone; time servers |
+| `install_archive.sh` | run on the Pi | Installer of the archive: packages, tests, backup, conversion to partitions, timer |
+| `test_archive.py` | | Tests of `pzem_archive.py`; `--mariadb` also against MariaDB, in scratch databases |
 | `add_meter_column.sql` | | Applied 03-11-2026: column `meter` (second PZEM) |
 | `rename_meter_comment.sql` | | Applied 03-11-2026: meter 1 = before the stabiliser, 2 = after |
 | `fix_clock_jumps.sql` | | Applied 02-11-2026: one-off fix of reading times after power cuts |
@@ -187,3 +192,70 @@ sudo systemctl daemon-reload && sudo systemctl restart pzem-read
 | Restart reading | Page `?admin` → **Restart**, or `sudo systemctl restart pzem-read` |
 | Check the SD card's free space | `df -h /` (see the optimisation notes for what to do when it gets low) |
 | Forgot the admin password | `sudo pzem-passwd` |
+| See the partitions and what is in S3 (once installed) | `sudo pzem-archive status` |
+| Check settings, clock, S3 access | `sudo pzem-archive check` |
+
+## 8. Daily partitions and the S3 archive (written 16-11-2026, not installed yet)
+
+`pzem_archive.py` keeps the SD card from filling up (see the optimisation notes): readings stay on the Pi for
+3 months, every day is also copied to Amazon S3, and a day is dropped from the Pi only once S3 holds an exact copy.
+Install it with `sudo bash install_archive.sh` when you are ready. Until `[s3]` in `/etc/pzem_s3.ini` is filled
+in, it only adds partitions.
+
+**Partitions, one per day.** `p20261113` holds 13-11-2026; `pmax` at the end catches anything later. Each hour the
+job keeps partitions ready for the next 31 days, always adding the day after the last one, so no day is skipped and
+no partition ever holds two days. Dropping a partition deletes its file at once, so the space really comes back
+(a `DELETE` would not free it). Queries for a period (Graph, Aggregation, one-day backup) only read the days they
+need. The primary key becomes `(id, recorded_at)`: MariaDB requires it, and `id` stays `AUTO_INCREMENT`, so the pages
+work as before.
+
+**The copy in S3: one Parquet file per day,** e.g.
+`s3://<bucket>/pzem/peace-fair/pzem_readings/year=2026/month=11/day=13/pzem_readings_2026-11-13.parquet`.
+Parquet keeps every column's exact type (DECIMAL stays decimal, times to the millisecond), is compressed (zstd),
+and can be read without loading it into MariaDB: DuckDB on a PC
+(`SELECT * FROM 'pzem_readings_2026-11-13.parquet'`), Python pandas, or Amazon Athena straight from S3 (the
+`year=/month=/day=` folders let it read only the days asked for). The file also carries its partition, number of
+readings and fingerprint; S3 keeps its SHA-256.
+
+**The clock is checked before anything is changed.** The Pi has no RTC battery and starts with an old time after a
+power cut. Nothing at all is done (no partition added, nothing uploaded, nothing dropped) unless:
+- `systemd-timesyncd` has set the clock since boot;
+- a time server asked directly (NTP, `in.pool.ntp.org`, `time.google.com`, `time.cloudflare.com`) agrees within
+  60 s. This is Python's standard library (`socket`); no extra package such as `ntplib` is needed;
+- the Pi's time zone is **Asia/Kolkata** (India, UTC+05:30, checked with Python's built-in `zoneinfo`). The poller
+  stamps readings in the Pi's local time, so this is what makes each partition an Indian day;
+- no reading is later than the clock, and the date is not before 14-11-2026.
+
+Uploads and drops also need S3's own clock to agree within 5 minutes: a third check, through a different route.
+Just after boot, "clock not set yet" is normal: the job waits for the next hour.
+
+**A drop, one day at a time** (at most one per hourly run): only the oldest partition, and only when it is more than
+3 months older than today *and* than the newest reading (a Pi left off for months keeps its last 3 months). Before
+the drop the file is downloaded from S3, its SHA-256 checked, and every row compared with the partition. Then, with
+the table locked for a second or two (the poller's next save just waits), the partition is checked once more and
+dropped. A file that is missing, damaged or out of date is uploaded again first; any difference, and nothing is
+dropped. Days changed after their upload (readings loaded late from a spool file, or a fix like
+`fix_clock_jumps.sql`) are uploaded again: the last 7 days automatically, all of them with
+`sudo pzem-archive run --recheck-all`.
+
+**Before installing:**
+1. On the Pi, `timedatectl` must show `Time zone: Asia/Kolkata (IST, +0530)`. If it shows another zone, say so
+   before changing it: the readings so far carry that zone's time, and changing it shifts every new reading by the
+   difference.
+2. Run `recover_rejected.py --apply` first if those readings of 3-10 Nov are wanted, so they are in the first upload.
+3. The S3 bucket (AWS console): Block Public Access on (the default), **versioning on** (an upload made again keeps
+   the earlier copy), and an IAM user for the Pi with only this policy (put your bucket and folder in):
+   ```json
+   {"Version": "2012-10-17", "Statement": [
+     {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::YOUR-BUCKET/pzem/peace-fair/*"},
+     {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::YOUR-BUCKET",
+      "Condition": {"StringLike": {"s3:prefix": "pzem/peace-fair/*"}}}]}
+   ```
+   No `s3:DeleteObject`: even someone who gets into the Pi cannot delete the archive. Put its access key, the region
+   and the bucket (name, `s3://` address or the console link) in `/etc/pzem_s3.ini`, then `sudo pzem-archive check`.
+
+**Get a day back:** `sudo pzem-archive restore 2026-11-13` loads it into table `pzem_restored` (never into
+`pzem_readings`); or download the file and open it with DuckDB.
+
+Size in S3: a few MB a day, so a few GB a year.
