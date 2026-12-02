@@ -1,13 +1,20 @@
 # PZEM energy monitor on a Raspberry Pi 5 (three meters)
 
 Three PZEM-004T v3 energy meters, read every 0.3 s by a Raspberry Pi 5, stored in MariaDB and shown on a
-web dashboard (Live, History, Aggregation, Graph). Meter 1 is on the mains ahead of a voltage stabiliser,
-meter 2 on the stabiliser's output (to the AC), meter 3 is a third PZEM added on 12-11-2026.
+web dashboard (Live, History, Aggregation, Graph). **Since 19-11-2026 each of the three meters is on a different
+mains line.** Before that, meter 1 measured the mains going into a voltage stabiliser and meter 2 the
+stabiliser's output (to the AC), so readings of meters 1 and 2 from before 19-11-2026 mean that. Meter 3 is a
+third PZEM added on 12-11-2026.
 
 This folder is a **complete backup taken on 13-11-2026**: the code exactly as it runs on the Pi (every file
 checked against the Pi by checksum), the database structure and migrations, the wiring, and the notes on what
 was optimised and why the SD card is the critical part. A **full dump of the readings** was taken at the same
 time; it is kept on the PC only, not in the Git repository (section 2).
+
+**Updated 02-12-2026:** `pzemWithGraph.php` replaced by the version the Pi has run since 19-11-2026 (meters
+named Meter 1/2/3, no stabiliser loss/efficiency, new "One by one" graph button). All code files were checked
+against the Pi by checksum again and match. The database column comment on `meter` still describes the
+stabiliser setup; it is only a comment and was left as it is.
 
 | Read this | For |
 |---|---|
@@ -55,8 +62,8 @@ About 201 readings a minute per meter, about 600 a minute in all, saved with **o
   three meters' readings together.
 - **Aggregation:** lowest, highest and average of each value over the last hour, day, week or all time.
 - **Graph:** power, voltage, current, energy, frequency and power factor over any period, zoomable down to
-  single readings. **All meters** draws the three meters together (before, after, meter 3) and adds the
-  stabiliser's **loss** and **efficiency** (meter 1 against meter 2).
+  single readings. **All meters** draws the three meters together, each in its own colour; **One by one**
+  (with All meters on) draws each meter in its own graph, one below the other.
 - **Meter switch** (top right): which meter Live, History, Aggregation and Graph show.
 - **`?admin`:** a services bar with Stop reading, Shut down (safe to switch off afterwards), Restart / Start,
   and a database backup (one day or the whole table, as a `.sql.gz` download). The buttons need a password.
@@ -102,9 +109,9 @@ another PC): one copy is not a backup.
 
 | Meter | Readings | First | Last |
 |---|---|---|---|
-| 1, before the stabiliser (mains) | 469,865 | 2026-10-27 18:08:21 | 2026-11-13 10:53:47 |
-| 2, after the stabiliser (to the AC) | 352,455 | 2026-11-02 17:28:00 | 2026-11-13 10:53:47 |
-| 3, third PZEM | 36,606 | 2026-11-12 15:38:36 | 2026-11-13 10:53:47 |
+| 1 (then: before the stabiliser, mains) | 469,865 | 2026-10-27 18:08:21 | 2026-11-13 10:53:47 |
+| 2 (then: after the stabiliser, to the AC) | 352,455 | 2026-11-02 17:28:00 | 2026-11-13 10:53:47 |
+| 3 | 36,606 | 2026-11-12 15:38:36 | 2026-11-13 10:53:47 |
 | **All** | **858,926** | | |
 
 7.3 MB compressed, 63 MB as SQL. Made by `mariadb-dump --single-transaction` through the page's own backup
