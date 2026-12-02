@@ -15,7 +15,7 @@ a7d0830c0a305a4dfb09f24517d4aa16 *pzem-power.service
 1fb15611b0df8c80c28c93a8b5e8dc31 *pzem-read.service
 7e9f4a950105d0e6c41a8cc71ee8942b *pzem.php
 213a1066528319fefb64b5b5386a060a *pzemWithAggr.php
-68de7881c555871fd0b5922550030df1 *pzemWithGraph.php
+75a8e2c398e115518da3f0f5925b558a *pzemWithGraph.php
 1a3c1fe5a07fe4a1e8814f085a01fa8f *pzem_read.py
 7ffff873c7d9efd1731a275e0daef3ed *recover_rejected.py
 820e1645c0a4657d25e1560a5c4bc247 *rename_meter_comment.sql

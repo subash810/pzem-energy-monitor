@@ -106,16 +106,12 @@ $LOCK_SECS  = 60;
 $ADMIN      = isset($_GET['admin']);  // ?admin in the address: show the services bar and its buttons
 
 /**
- * Meters in pzem_readings.meter (numbers as in pzem-read.service) => their name on the page.
- * PZEM 1 has always been on the mains, ahead of the stabiliser; until 03-11-2026 the page called it "after".
- * PZEM 3 (UART3) was added on 12-11-2026; rename it here once it is decided what it measures.
+ * Meters in pzem_readings.meter (numbers as in pzem-read.service) => their name on the page, with and without ?admin.
+ * Since 19-11-2026 each PZEM is on a different mains line. Until then meter 1 measured the mains going into a voltage
+ * stabiliser and meter 2 its output (to an AC), so readings of meters 1 and 2 before that date mean that.
+ * The Graph view's "All meters" draws the first three of them together, in this order.
  */
-$METERS = [1 => 'Before stabiliser', 2 => 'After stabiliser', 3 => 'Meter 3'];
-/**
- * The Graph view's "All meters": the meter on the stabiliser's input (the mains), the one on its output (loss and
- * efficiency come from these two), and a third meter drawn alongside them (left out if it is not in $METERS).
- */
-$COMPARE = ['before' => 1, 'after' => 2, 'third' => 3];
+$METERS = [1 => 'Meter 1', 2 => 'Meter 2', 3 => 'Meter 3'];
 $METER  = filter_var($_GET['meter'] ?? '', FILTER_VALIDATE_INT); // ?meter=2: that meter's readings
 if (!is_int($METER) || !isset($METERS[$METER])) {
     $METER = array_key_first($METERS);
@@ -745,10 +741,7 @@ $initial = json_encode([
 ], SCRIPT_JSON_FLAGS);
 $ranges_js = json_encode(array_map(fn ($r) => $r[0], $AGG_RANGES), SCRIPT_JSON_FLAGS);
 $meters_js = json_encode((object) $METERS, SCRIPT_JSON_FLAGS);
-$compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['after']])
-    ? ['before' => $COMPARE['before'], 'after' => $COMPARE['after'],
-       'third' => isset($COMPARE['third'], $METERS[$COMPARE['third']]) ? $COMPARE['third'] : null]
-    : null, SCRIPT_JSON_FLAGS);
+$compare_js = json_encode(count($METERS) > 1 ? array_slice(array_keys($METERS), 0, 3) : null, SCRIPT_JSON_FLAGS);
 ?>
 <!doctype html>
 <html lang="en">
@@ -778,8 +771,8 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     /* one colour per measurement in the Graph view, in a fixed order checked for colour-blind separation */
     --c-power: #2a78d6; --c-voltage: #eb6834; --c-current: #1baf7a;
     --c-energy_wh: #eda100; --c-frequency: #e87ba4; --c-pf: #008300;
-    /* "All meters": each meter keeps its colour whatever the measurement; loss and efficiency their own */
-    --c-before: #e8590c; --c-after: #1c7ed6; --c-third: #ae3ec9; --c-loss: #c92a2a; --c-eff: #2b8a3e;
+    /* "All meters": each meter keeps its colour whatever the measurement */
+    --c-m1: #e8590c; --c-m2: #1c7ed6; --c-m3: #ae3ec9;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -798,7 +791,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
       --critical-text: #e66767;
       --c-power: #3987e5; --c-voltage: #d95926; --c-current: #199e70;
       --c-energy_wh: #c98500; --c-frequency: #d55181; --c-pf: #008300;
-      --c-before: #f76707; --c-after: #4dabf7; --c-third: #da77f2; --c-loss: #ff6b6b; --c-eff: #51cf66;
+      --c-m1: #f76707; --c-m2: #4dabf7; --c-m3: #da77f2;
     }
   }
   :root[data-theme="dark"] {
@@ -809,7 +802,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     --good-text: #0ca30c; --warning-text: #fab219; --critical-text: #e66767;
     --c-power: #3987e5; --c-voltage: #d95926; --c-current: #199e70;
     --c-energy_wh: #c98500; --c-frequency: #d55181; --c-pf: #008300;
-    --c-before: #f76707; --c-after: #4dabf7; --c-third: #da77f2; --c-loss: #ff6b6b; --c-eff: #51cf66;
+    --c-m1: #f76707; --c-m2: #4dabf7; --c-m3: #da77f2;
   }
 
   * { box-sizing: border-box; }
@@ -997,11 +990,9 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
   .chart .dot { fill: var(--series, var(--accent)); stroke: var(--surface); stroke-width: 2; }
   .chart .pt { fill: var(--surface); stroke: var(--series, var(--accent)); stroke-width: 1.5; }
   /* "All meters": line, bar, dot, key and tooltip swatch of each meter */
-  .before { --series: var(--c-before); }
-  .after { --series: var(--c-after); }
-  .third { --series: var(--c-third); }
-  .graph-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
-  .graph-note[hidden] { display: none; }
+  .m1 { --series: var(--c-m1); }
+  .m2 { --series: var(--c-m2); }
+  .m3 { --series: var(--c-m3); }
   nav.views #meterSel.idle { opacity: 0.45; }
   .chart .cross { stroke: var(--ink-2); stroke-width: 1; shape-rendering: crispEdges; }
   .chart .panel-title { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
@@ -1302,7 +1293,9 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
         <button type="button" class="btn toggle" id="graphLowHigh" aria-pressed="false"
                 title="Also show the lowest and highest reading of each point">Low / high</button>
         <button type="button" class="btn toggle" id="graphCompare" aria-pressed="false" hidden
-                title="Show every meter together: before the stabiliser, after it, and the third meter">All meters</button>
+                title="Show every meter together">All meters</button>
+        <button type="button" class="btn toggle" id="graphOneByOne" aria-pressed="false" hidden
+                title="Draw each meter in its own graph, one below the other">One by one</button>
         <div class="graph-key" id="graphKey"></div>
         <div class="spacer"></div>
         <span class="sub zoom-hint">Drag across the graph to zoom in, Shift + scroll to move</span>
@@ -1315,10 +1308,6 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
         <div class="tip" id="graphTip" hidden></div>
         <div class="chart-empty" id="graphEmpty" hidden></div>
       </div>
-      <p class="graph-note" id="graphNote" hidden>Before = the PZEM on the mains, ahead of the stabiliser; after = the
-        one on its output, feeding the AC. Loss = power before − power after: what the stabiliser itself uses. Two
-        meters can differ by about 1–2 % (meter and current-ring tolerance), so a loss that small is within it.<span
-        id="graphNoteThird"></span></p>
       <details class="graph-table">
         <summary>Show as table</summary>
         <div class="table-wrap">
@@ -1344,7 +1333,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
   const GRAPH_MAX_DAYS = <?= (int) $GRAPH_MAX_DAYS ?>;
   const GRAPH_GAP = <?= (int) $GRAPH_GAP ?>;
   const METERS = <?= $meters_js ?>; // meter number => name, as in $METERS
-  const COMPARE = <?= $compare_js ?>; // {before, after, third} meter numbers (third may be null), or null with one meter
+  const COMPARE = <?= $compare_js ?>; // meter numbers "All meters" draws (2 or 3, in order), or null with one meter
   let meter = INITIAL.meter;         // the meter every view shows; ?meter= in the address
 
   const $ = (id) => document.getElementById(id);
@@ -1966,23 +1955,15 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     { key: 'frequency', label: 'Frequency',    unit: 'Hz', d: 1 },
     { key: 'pf',        label: 'Power factor', unit: '',   d: 2 },
   ];
-  // "All meters" only: what the stabiliser takes, from the before and after meters' power (single: one line)
-  const COMPARE_METRICS = [
-    { key: 'loss', label: 'Loss',       unit: 'W', d: 1, zero: true, single: true },
-    { key: 'eff',  label: 'Efficiency', unit: '%', d: 1, single: true },
-  ];
-  // "All meters": the meters drawn, in order. p = the meter's raw bucket in a merged point, v = its value in a series
-  // point, el = its bar there, cls = its colour; name in the key and tooltip, short after a measurement ("Power after")
-  const SIDES = !COMPARE ? [] : [
-    { p: 'b', v: 'avg',  el: 'el',  cls: 'before', name: 'Before stabiliser', short: 'before', key: 'Before stabiliser (mains)' },
-    { p: 'a', v: 'avg2', el: 'el2', cls: 'after',  name: 'After stabiliser',  short: 'after',  key: 'After stabiliser (to the AC)' },
-    ...(COMPARE.third ? [{ p: 'c', v: 'avg3', el: 'el3', cls: 'third', name: METERS[COMPARE.third],
-      short: METERS[COMPARE.third], key: METERS[COMPARE.third] }] : []),
-  ];
+  // "All meters": the meters drawn, in the order of COMPARE. p = the meter's raw bucket in a merged point, v = its
+  // value in a series point, el = its bar there, cls = its colour; name in the key and tooltip, short after a
+  // measurement ("Power meter 1")
+  const SIDES = (COMPARE || []).map((n, i) => ({
+    p: 'm' + (i + 1), v: i ? 'avg' + (i + 1) : 'avg', el: i ? 'el' + (i + 1) : 'el', cls: 'm' + (i + 1),
+    name: METERS[n], short: METERS[n].toLowerCase(), key: METERS[n],
+  }));
   const BAR_ELS = ['el', 'el2', 'el3'];
-  const EFF_MIN_W = 50;     // efficiency only while the input carries at least this much (idle: a ratio of noise)
-  const PAIR_SECS = 0.15;   // single readings of the two meters this close in time are one point (polled together)
-  const LOSS_TOLERANCE = 2; // % the two meters can disagree by (PZEM and current-ring tolerance)
+  const PAIR_SECS = 0.15;   // single readings of the meters this close in time are one point (polled together)
   const GRAPH_SPANS = { day: 86400, week: 7 * 86400, month: 30 * 86400 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const HM = { hour: '2-digit', minute: '2-digit' };
@@ -2007,6 +1988,9 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
   // "All meters": every meter together (needs COMPARE). Remembered per browser.
   let gCompare = false;
   try { gCompare = !!COMPARE && localStorage.getItem('pzem.graph.compare') === '1'; } catch (err) { /* not remembered */ }
+  // "One by one" (only with "All meters"): each meter in its own panel instead of all lines in one. Not remembered:
+  // off after a reload and whenever "All meters" is switched on or off.
+  let gOneByOne = false;
 
   const nowTs = () => Math.floor(Date.now() / 1000 + serverOffset);
   const fmtDT = (ts, opts) => new Date(ts * 1000).toLocaleString(undefined, opts);
@@ -2126,48 +2110,38 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     });
   }
 
-  /** The measurements gData can draw: with all meters also the stabiliser's loss and efficiency. */
-  const shownMetrics = () => (gData && gData.compare ? [...GRAPH_METRICS, ...COMPARE_METRICS] : GRAPH_METRICS);
   /** The measurement picked, or power while the data for it is still on its way. */
-  const shownMetric = () => shownMetrics().find((g) => g.key === gMetric) || GRAPH_METRICS[0];
+  const shownMetric = () => GRAPH_METRICS.find((g) => g.key === gMetric) || GRAPH_METRICS[0];
 
   /**
-   * "All meters": the meters' replies as one list of points {t, n, b, a, c} (b = before the stabiliser, a = after
-   * it, c = the third meter; null where that meter has nothing). Buckets of all start at the same times; single
-   * readings (step 0) are one point when read within PAIR_SECS of each other, as the poller reads them together.
+   * "All meters": the meters' replies (in SIDES order) as one list of points {t, n, k, of, m1, m2, m3}: each meter's
+   * bucket or reading, null where that meter has nothing. Buckets of all start at the same times; single readings
+   * (step 0) are one point when read within PAIR_SECS of each other, as the poller reads them together.
    */
-  function mergeCompare(before, after, third) {
-    const step = after.step, lists = [before.buckets, after.buckets, third ? third.buckets : []], at = [0, 0, 0], out = [];
+  function mergeCompare(replies) {
+    const step = replies[0].step, lists = replies.map((r) => r.buckets), at = lists.map(() => 0), out = [];
     for (;;) {
       const heads = lists.map((list, s) => list[at[s]]);
       const left = heads.filter(Boolean);
       if (!left.length) break;
       // the earliest bucket or reading left, with each other meter's that belongs to the same time
       const t0 = Math.min(...left.map((h) => h.t));
-      const [b, a, c] = heads.map((h) => (h && (step ? h.t === t0 : h.t - t0 <= PAIR_SECS) ? h : null));
-      [b, a, c].forEach((h, s) => { if (h) at[s]++; });
-      const o = a || b || c;
-      out.push({ t: o.t, n: Math.max(b ? b.n : 0, a ? a.n : 0, c ? c.n : 0), k: o.k, of: o.of, b, a, c });
+      const hits = heads.map((h) => (h && (step ? h.t === t0 : h.t - t0 <= PAIR_SECS) ? h : null));
+      hits.forEach((h, s) => { if (h) at[s]++; });
+      const o = hits.find(Boolean);
+      const point = { t: o.t, n: Math.max(...hits.map((h) => (h ? h.n : 0))), k: o.k, of: o.of };
+      SIDES.forEach((s, i) => { point[s.p] = hits[i]; });
+      out.push(point);
     }
-    return { from: after.from, to: after.to, step, compare: true, buckets: out };
+    return { from: replies[0].from, to: replies[0].to, step, compare: true, buckets: out };
   }
 
-  /**
-   * One merged point for metric m: avg = before the stabiliser, avg2 = after it, avg3 = the third meter
-   * (loss, efficiency: avg only, from before and after).
-   */
+  /** One merged point for metric m: avg = the first meter's value, avg2 = the second's, avg3 = the third's. */
   function comparePoint(m, p) {
     const o = { t: p.t, n: p.n, k: p.k, of: p.of, min: null, max: null, avg: null, avg2: null, avg3: null };
-    const v = (side, key) => (side ? side[key][2] : null);
-    if (m.bars) {
-      for (const s of SIDES) o[s.v] = p[s.p] ? p[s.p].used_wh : null;
-    } else if (m.key === 'loss') {
-      if (p.b && p.a) o.avg = v(p.b, 'power') - v(p.a, 'power');
-    } else if (m.key === 'eff') {
-      const pin = v(p.b, 'power'), pout = v(p.a, 'power');
-      if (pin !== null && pin >= EFF_MIN_W && pout !== null) o.avg = (pout / pin) * 100;
-    } else {
-      for (const s of SIDES) o[s.v] = v(p[s.p], m.key);
+    for (const s of SIDES) {
+      const r = p[s.p];
+      o[s.v] = !r ? null : m.bars ? r.used_wh : r[m.key][2];
     }
     return o;
   }
@@ -2235,79 +2209,48 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
   }
 
   /**
-   * "All meters" tiles: input and output voltage, the energy in and out, and the stabiliser's loss; with a third
-   * meter also its voltage and energy. Energy in / out and loss count only the points where both the before and
-   * after meters were read about equally often (within 10 %), so a bucket where one meter started, stopped or
-   * missed readings does not skew them.
+   * "All meters" tiles: each meter's voltage (average, lowest, highest), then each meter's energy: everything it
+   * counted in the window, gaps in the log included.
    */
   function graphStatsCompare() {
     const P = gData.buckets;
-    const third = SIDES.length > 2 ? SIDES[2] : null;
-    const volts = (side) => {
+    const volts = (s) => {
       let lo = null, hi = null, sum = 0, n = 0;
       for (const p of P) {
-        const r = p[side];
+        const r = p[s.p];
         if (!r) continue;
         lo = lo === null ? r.voltage[0] : Math.min(lo, r.voltage[0]);
         hi = hi === null ? r.voltage[1] : Math.max(hi, r.voltage[1]);
         sum += r.voltage[2] * r.n;
         n += r.n;
       }
-      return statTile(side === 'b' ? 'Input voltage (before)' : side === 'a' ? 'Output voltage (after)' : third.name + ' voltage',
+      return statTile(s.name + ' voltage',
         n ? fmt(sum / n, 1) : '–', n ? 'V' : '', n ? 'lowest ' + fmt(lo, 1) + ', highest ' + fmt(hi, 1) : 'no readings in this period');
     };
-    // the third meter's energy: everything it counted in the window, gaps in the log included
-    const thirdEnergy = () => {
-      const seen = P.filter((p) => p.c);
-      const [eText, eUnit] = seen.length ? energyParts(seen.reduce((s, p) => s + p.c.used_wh + p.c.gap_wh, 0)) : ['–', ''];
-      return statTile(third.name + ' energy', eText, eUnit, seen.length ? 'used in this period' : 'no readings in this period');
+    const energy = (s) => {
+      const seen = P.filter((p) => p[s.p]);
+      const [eText, eUnit] = seen.length ? energyParts(seen.reduce((sum, p) => sum + p[s.p].used_wh + p[s.p].gap_wh, 0)) : ['–', ''];
+      return statTile(s.name + ' energy', eText, eUnit, seen.length ? 'used in this period' : 'no readings in this period');
     };
-    let eIn = 0, eOut = 0, loss = 0, input = 0, w = 0;
-    for (const p of P) {
-      if (!p.b || !p.a || Math.min(p.b.n, p.a.n) < 0.9 * Math.max(p.b.n, p.a.n)) continue;
-      eIn += p.b.used_wh + p.b.gap_wh;
-      eOut += p.a.used_wh + p.a.gap_wh;
-      const n = Math.min(p.b.n, p.a.n);
-      loss += (p.b.power[2] - p.a.power[2]) * n;
-      input += p.b.power[2] * n;
-      w += n;
-    }
-    const pct = input > 0 ? (loss / input) * 100 : null;
-    const kwh = Math.max(eIn, eOut) >= 1000;
-    const e = (v) => (kwh ? fmt(v / 1000, 2) : fmt(v, 0));
-    // with a third meter: three tiles a row, voltages first, then energy and loss
-    $('graphStats').classList.toggle('six', !!third);
-    $('graphStats').replaceChildren(
-      volts('b'),
-      volts('a'),
-      ...(third ? [volts('c')] : []),
-      statTile('Energy in / out', w ? e(eIn) + ' / ' + e(eOut) : '–', w ? (kwh ? 'kWh' : 'Wh') : '',
-        w ? 'difference ' + fmt(eIn - eOut, 0) + ' Wh, while both meters read' : 'needs readings from both meters'),
-      ...(third ? [thirdEnergy()] : []),
-      statTile('Stabiliser loss', w ? fmt(loss / w, 1) : '–', w ? 'W' : '',
-        pct === null ? 'needs readings from both meters'
-          : fmt(pct, 1) + ' % of the input' + (Math.abs(pct) < LOSS_TOLERANCE ? ', within the meters\u2019 tolerance' : '')),
-    );
+    // with three meters: three tiles a row, voltages first, then energy
+    $('graphStats').classList.toggle('six', SIDES.length > 2);
+    $('graphStats').replaceChildren(...SIDES.map(volts), ...SIDES.map(energy));
   }
 
-  /** "All meters" table: each measurement of every meter (loss, efficiency: one column). */
+  /** "All meters" table: each measurement of every meter. */
   function graphTableCompare(all, m, step) {
-    const ms = all ? shownMetrics() : [m];
+    const ms = all ? GRAPH_METRICS : [m];
     const cols = ['Time'];
     for (const x of ms) {
       const u = x.unit ? ' (' + x.unit + ')' : '', name = x.bars ? 'Energy used' : x.label;
-      if (x.single) cols.push(name + u);
-      else cols.push(...SIDES.map((s) => name + ' ' + s.short + u));
+      cols.push(...SIDES.map((s) => name + ' ' + s.short + u));
     }
     const series = ms.map((x) => graphSeries(x));
     const val = (v, d) => cell(v === null ? '–' : fmt(v, d), 'num');
     fillTable(cols, gData.buckets.map((p, i) => {
       const tr = document.createElement('tr');
       tr.append(cell(pointWhen(p, step)));
-      ms.forEach((x, k) => {
-        if (x.single) tr.append(val(series[k][i].avg, x.d));
-        else tr.append(...SIDES.map((s) => val(series[k][i][s.v], x.d)));
-      });
+      ms.forEach((x, k) => tr.append(...SIDES.map((s) => val(series[k][i][s.v], x.d))));
       return tr;
     }));
   }
@@ -2373,20 +2316,17 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     const cmp = !!gData.compare;
     const m = all ? null : shownMetric();
     const step = gData.step;
-    const title = (all ? 'All readings' : metricTitle(m, step)) + (cmp && !(m && m.single) ? ', all meters' : '');
+    const title = (all ? 'All readings' : metricTitle(m, step))
+      + (cmp ? ', all meters' + (gOneByOne ? ', one by one' : '') : '');
     $('graphTitle').textContent = title;
     $('graphStep').textContent = step ? '1 point = ' + stepText(step) : '1 point = 1 reading';
     // each measurement keeps its own colour in every view; in "All" every panel title carries its colour,
     // so the key (line = average, band = range) stays neutral
     $('view-graph').style.setProperty('--series', all ? 'var(--ink-2)' : 'var(--c-' + m.key + ')');
     $('graphKey').replaceChildren(...(cmp
-      ? (m && m.single ? [keyItem('k-line', m.key === 'loss' ? 'Power before − power after' : 'Power after ÷ power before')]
-        : SIDES.map((s) => keyItem('k-line ' + s.cls, s.key)))
+      ? SIDES.map((s) => keyItem('k-line ' + s.cls, s.key))
       : m && m.bars ? [] : [keyItem('k-line', step ? 'Average per ' + stepText(step) : 'Each reading'),
         ...(gLowHigh ? [keyItem('k-band', 'Lowest to highest')] : [])]));
-    $('graphNote').hidden = !cmp;
-    $('graphNoteThird').textContent = SIDES.length > 2
-      ? ' ' + SIDES[2].name + ' is drawn alongside them; loss and efficiency use only before and after.' : '';
     $('graphEmpty').textContent = 'No readings between ' + longWhen(gData.from) + ' and ' + longWhen(gData.to);
     $('graphEmpty').hidden = gData.buckets.length > 0;
     $('graphChart').setAttribute('aria-label', title + ', ' + longWhen(gData.from) + ' to ' + longWhen(gData.to)
@@ -2417,14 +2357,22 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     gTip = -1;
     const all = gMetric === 'all';
     const cmp = !!gData.compare; // all meters: one line (or bar) for each, in their own colours
-    const metrics = all ? shownMetrics() : [shownMetric()];
+    const metrics = all ? GRAPH_METRICS : [shownMetric()];
     const from = gFrom, to = gTo, step = gData.step;
-    // one panel per measurement on a shared time axis: the single view is one tall panel; "All" stacks short
-    // ones, each with its own value scale, since volts, amps and watts can never share one axis
+    // the panels: one per measurement (side null: with all meters every meter's line is in it). "One by one": one
+    // per meter and measurement instead (side = that meter), grouped by measurement (power of every meter, then
+    // voltage of every meter, ...)
+    const rows = cmp && gOneByOne
+      ? metrics.flatMap((m) => SIDES.map((s) => ({ m, side: s })))
+      : metrics.map((m) => ({ m, side: null }));
+    const stacked = rows.length > 1; // several panels: each with a title row
+    // the panels share the time axis: the single view is one tall panel; "All" stacks short ones and "One by one"
+    // medium ones, each with its own value scale (volts, amps and watts can never share one axis; a meter that
+    // draws little still fills its own panel)
     const L = 56, R = 8, T = 10, B = 28, pw = W - L - R;
-    const HEAD = all ? 20 : 0, GAP = all ? 12 : 0; // panel title row, space between panels
-    const ph = all ? (W < 600 ? 56 : 64) : (W < 600 ? 240 : 320) - T - B;
-    const H = T + metrics.length * (HEAD + ph + GAP) - GAP + B, bottom = H - B;
+    const HEAD = stacked ? 20 : 0, GAP = stacked ? 12 : 0; // panel title row, space between panels
+    const ph = all ? (W < 600 ? 56 : 64) : stacked ? (W < 600 ? 100 : 130) : (W < 600 ? 240 : 320) - T - B;
+    const H = T + rows.length * (HEAD + ph + GAP) - GAP + B, bottom = H - B;
     const x = (t) => L + ((t - from) / (to - from)) * pw;
     // centre of the part of a bucket inside the window (so an edge bucket's point stays on screen)
     const mid = (p) => {
@@ -2437,15 +2385,17 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     svg.setAttribute('height', H);
     const defs = svgEl('defs', {}, svg);
 
-    const panels = metrics.map((m, k) => {
+    const panels = rows.map(({ m, side }, k) => {
       const top = T + HEAD + k * (HEAD + ph + GAP); // top of this panel's plot
       const pts = graphSeries(m);
       const vis = pts.filter((p) => p.t + step > from && p.t < to); // buckets at least partly on screen
-      const g = svgEl('g', all ? { style: `--series: var(--c-${m.key})` } : {}, svg);
+      // its colour: in "One by one" its meter's, in "All" its measurement's
+      const g = svgEl('g', side ? { class: side.cls } : all ? { style: `--series: var(--c-${m.key})` } : {}, svg);
 
       // value axis: magnitudes (power, current, energy) start at 0, the rest hug the data on screen
       // (the line alone, or the line with its lowest-to-highest band when "Low / high" is on)
-      const vals = vis.flatMap((p) => (cmp ? SIDES.map((s) => p[s.v]) : m.bars || !gLowHigh ? [p.avg] : [p.min, p.max]))
+      const vals = vis.flatMap((p) => (side ? [p[side.v]] : cmp ? SIDES.map((s) => p[s.v])
+        : m.bars || !gLowHigh ? [p.avg] : [p.min, p.max]))
         .filter((v) => v !== null && v !== undefined);
       let lo = vals.length ? Math.min(...vals) : 0;
       const hi = vals.length ? Math.max(...vals) : 1;
@@ -2459,22 +2409,24 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
         const label = svgEl('text', { class: 'axis-text', x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, g);
         label.textContent = v === 0 ? '0' : compact ? fmt(v / 1000, decimals(+(yStep / 1000).toFixed(10))) + 'K' : fmt(v, decimals(yStep));
       }
-      if (all) { // the title names the panel; the swatch beside it ties the colour to it
+      if (stacked) { // the title names the panel; the swatch beside it ties the colour to it
         if (m.bars) svgEl('rect', { class: 'swatch block', x: L, y: top - 16, width: 10, height: 10, rx: 2 }, g);
         else svgEl('line', { class: 'swatch', x1: L, x2: L + 12, y1: top - 11, y2: top - 11 }, g);
-        svgEl('text', { class: 'panel-title', x: L + 18, y: top - 7 }, g).textContent = metricTitle(m, step);
+        svgEl('text', { class: 'panel-title', x: L + 18, y: top - 7 }, g).textContent = !side ? metricTitle(m, step)
+          : all ? metricTitle(m, step) + ' · ' + side.name : side.key;
       }
 
       // data marks are clipped to the plot, so buckets just outside a zoomed window never paint over the axes
       const clip = svgEl('clipPath', { id: 'graphClip' + k }, defs);
-      svgEl('rect', all ? { x: L, y: top - 3, width: pw, height: ph + 6 } : { x: L, y: 0, width: pw, height: T + ph + 4 }, clip);
+      svgEl('rect', stacked ? { x: L, y: top - 3, width: pw, height: ph + 6 } : { x: L, y: 0, width: pw, height: T + ph + 4 }, clip);
       const marks = svgEl('g', { 'clip-path': `url(#graphClip${k})` }, g);
       if (m.bars) {
         const slot = (pw * step) / (to - from);
         const bw = Math.min(24, Math.max(1, slot - (slot >= 4 ? 2 : 0)));
-        // all meters: their bars side by side in each slot, in SIDES order (before on the left)
-        const sets = cmp ? SIDES.map((s, i) => [s.v, s.el, 'bar ' + s.cls, i - (SIDES.length - 1) / 2]) : [['avg', 'el', 'bar', 0]];
-        const w = cmp ? bw / SIDES.length : bw;
+        // all meters: their bars side by side in each slot, in SIDES order (before on the left); one by one: its own
+        const sets = side ? [[side.v, side.el, 'bar ' + side.cls, 0]]
+          : cmp ? SIDES.map((s, i) => [s.v, s.el, 'bar ' + s.cls, i - (SIDES.length - 1) / 2]) : [['avg', 'el', 'bar', 0]];
+        const w = cmp && !side ? bw / SIDES.length : bw;
         for (const p of vis) {
           for (const [key, el, cls, off] of sets) {
             if (p[key] === null) continue;
@@ -2483,10 +2435,10 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
           }
         }
       } else {
-        // one line per meter with all meters (avg = before, avg2 = after, avg3 = third), else the average with its
-        // band. Runs of points: a logging gap (more than GRAPH_GAP s, or a whole bucket, without readings) leaves a
-        // break, never a straight line across it
-        const lines = cmp && !m.single ? SIDES.map((s) => [s.v, ' ' + s.cls]) : [['avg', '']];
+        // one line per meter with all meters (avg, avg2, avg3 in SIDES order; one by one: only the panel's own
+        // meter), else the average with its band. Runs of points: a logging gap (more than GRAPH_GAP s, or a
+        // whole bucket, without readings) leaves a break, never a straight line across it
+        const lines = side ? [[side.v, ' ' + side.cls]] : cmp ? SIDES.map((s) => [s.v, ' ' + s.cls]) : [['avg', '']];
         for (const [key, who] of lines) {
           const own = pts.filter((p) => p[key] !== null && p[key] !== undefined);
           let run = [];
@@ -2512,7 +2464,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
           flush();
         }
       }
-      return { m, pts: vis, y, g };
+      return { m, side, pts: vis, y, g };
     });
 
     for (const tk of timeTicks(from, to, Math.max(2, Math.floor(pw / 90)))) {
@@ -2529,10 +2481,11 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     const cross = svgEl('line', { class: 'cross', x1: 0, x2: 0, y1: first, y2: bottom, visibility: 'hidden' }, svg);
     for (const pn of panels) {
       if (pn.m.bars) continue;
-      const each = cmp && !pn.m.single; // all meters: a dot on each meter's line
-      pn.dots = (each ? SIDES : [{ v: 'avg', cls: '' }]).map((s) => ({ v: s.v,
+      // all meters: a dot on each meter's line; one by one: on the panel's own meter's line
+      const sides = pn.side ? [pn.side] : cmp ? SIDES : null;
+      pn.dots = (sides || [{ v: 'avg', cls: '' }]).map((s) => ({ v: s.v,
         el: svgEl('circle', { class: s.cls ? 'dot ' + s.cls : 'dot', r: 4, cx: 0, cy: 0, visibility: 'hidden' }, svg) }));
-      if (!each && all) pn.dots[0].el.setAttribute('style', `--series: var(--c-${pn.m.key})`);
+      if (!sides && all) pn.dots[0].el.setAttribute('style', `--series: var(--c-${pn.m.key})`);
     }
     // px <-> time for the pointer; pts are only the buckets on screen (the same buckets in every panel)
     const tAt = (px) => from + ((Math.max(L, Math.min(L + pw, px)) - L) / pw) * (to - from);
@@ -2564,7 +2517,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     // "Low / high" off: the time and the value only; on: also each point's lowest and highest and its reading count
     const withUnit = (m, v) => fmt(v, m.d) + (m.unit ? ' ' + m.unit : '');
     if (h.cmp) {
-      // swatch | name | value: each measurement of every meter, loss and efficiency once
+      // swatch | name | value: each measurement of every meter
       const rows = document.createElement('div');
       rows.className = 'rows';
       for (const pn of h.panels) {
@@ -2572,7 +2525,6 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
         const add = (who, name, v) => {
           const sw = document.createElement('i');
           sw.className = (m.bars ? 'block ' : '') + who;
-          if (!who) sw.style.setProperty('--series', `var(--c-${m.key})`);
           const nm = document.createElement('span');
           nm.textContent = name;
           const val = document.createElement('b');
@@ -2580,8 +2532,8 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
           rows.append(sw, nm, val);
         };
         const what = h.all ? (m.bars ? 'Energy' : m.label) + ' ' : '';
-        if (m.single) add('', m.label, q.avg);
-        else for (const s of SIDES) add(s.cls, what + (h.all ? s.short : s.name), q[s.v]);
+        // one by one: each meter's panel adds its own row, so every value is still listed once
+        for (const s of pn.side ? [pn.side] : SIDES) add(s.cls, what + (h.all ? s.short : s.name), q[s.v]);
       }
       tip.replaceChildren(row('t', pointWhen(p, h.step) + (h.step > 60 ? ', averages' : '')), rows);
     } else if (h.all) {
@@ -2665,7 +2617,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     const tz = -new Date(gTo * 1000).getTimezoneOffset() * 60;
     const q = 'graph=1&from=' + gFrom + '&to=' + gTo + '&tz=' + tz;
     const cmp = gCompare && COMPARE; // every meter, whichever one the meter switch shows
-    const meters = cmp ? [COMPARE.after, COMPARE.before, ...(COMPARE.third ? [COMPARE.third] : [])] : [null];
+    const meters = cmp ? COMPARE : [null];
     const replies = await Promise.all(meters.map((n) => getJSON(n === null ? q : q + '&meter=' + n)));
     if (seq !== gSeq) return; // a newer request is on its way
     $('graphChart').classList.remove('loading');
@@ -2673,8 +2625,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
     const bad = replies.find((r) => !r.ok);
     if (bad) { showError(bad.error || 'Could not load graph data', bad.error_kind); return; }
     showError('');
-    const [res, before, third] = replies;
-    gData = cmp ? mergeCompare(before, res, third) : res;
+    gData = cmp ? mergeCompare(replies) : replies[0];
     renderGraph();
   }
 
@@ -2783,7 +2734,7 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
   function buildMetricButtons() {
     const box = $('graphMetrics');
     box.replaceChildren();
-    for (const m of [...GRAPH_METRICS, ...(gCompare ? COMPARE_METRICS : []), { key: 'all', label: 'All' }]) {
+    for (const m of [...GRAPH_METRICS, { key: 'all', label: 'All' }]) {
       const b = document.createElement('button');
       b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.metric = m.key; b.textContent = m.label;
       b.setAttribute('aria-selected', String(m.key === gMetric));
@@ -2858,6 +2809,8 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
   function syncCompareUi() {
     $('graphCompare').hidden = !COMPARE;
     $('graphCompare').setAttribute('aria-pressed', String(gCompare));
+    $('graphOneByOne').hidden = !gCompare; // only with All meters
+    $('graphOneByOne').setAttribute('aria-pressed', String(gOneByOne));
     $('graphLowHigh').hidden = gCompare;
     $('histAll').hidden = !MANY_METERS;
     $('histAll').setAttribute('aria-pressed', String(histAll));
@@ -2938,11 +2891,15 @@ $compare_js = json_encode(isset($METERS[$COMPARE['before']], $METERS[$COMPARE['a
   $('graphZoomReset').addEventListener('click', resetZoom);
   $('graphCompare').addEventListener('click', () => {
     gCompare = !gCompare;
+    gOneByOne = false; // One by one starts off each time All meters is switched on, and goes off with it
     try { localStorage.setItem('pzem.graph.compare', gCompare ? '1' : '0'); } catch (err) { /* just not remembered */ }
-    if (!gCompare && COMPARE_METRICS.some((c) => c.key === gMetric)) gMetric = 'power';
-    buildMetricButtons();
     syncCompareUi();
     loadGraph();
+  });
+  $('graphOneByOne').addEventListener('click', () => {
+    gOneByOne = !gOneByOne;
+    syncCompareUi();
+    if (gData) renderGraph(); // the data already holds every meter: only drawn differently, nothing to fetch
   });
   $('graphLowHigh').setAttribute('aria-pressed', String(gLowHigh));
   $('graphLowHigh').addEventListener('click', () => {
