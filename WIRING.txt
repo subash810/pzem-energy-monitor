@@ -1,22 +1,25 @@
 PZEM ENERGY MONITOR - WIRING
-Raspberry Pi 5 "peace-fair", 192.168.1.173 (user pi5)        updated 12-11-2026
+Raspberry Pi 5 "peace-fair", 192.168.1.173 (user pi5)        updated 02-12-2026
+
+Since 19-11-2026 each meter is on a different mains line. Until then meter 1 was on
+the mains going into a voltage stabiliser and meter 2 on the stabiliser's output.
 
 RULE: PZEM RX goes to a Pi TX pin, PZEM TX goes to a Pi RX pin.
       Never swap the two data wires of a meter that works.
 
-METER 1 - before stabiliser (mains)        /dev/ttyAMA0  (UART0)   DB meter = 1
+METER 1                                    /dev/ttyAMA0  (UART0)   DB meter = 1
   PZEM 5V   ->  Pi pin 2   (5V)
   PZEM GND  ->  Pi pin 6   (GND)
   PZEM RX   ->  Pi pin 8   (GPIO14, TXD0)
   PZEM TX   ->  Pi pin 10  (GPIO15, RXD0)
 
-METER 2 - after stabiliser (to the AC)     /dev/ttyAMA2  (UART2)   DB meter = 2
+METER 2                                    /dev/ttyAMA2  (UART2)   DB meter = 2
   PZEM 5V   ->  Pi pin 4   (5V)
   PZEM GND  ->  Pi pin 9   (GND)
   PZEM RX   ->  Pi pin 7   (GPIO4, TXD2)
   PZEM TX   ->  Pi pin 29  (GPIO5, RXD2)
 
-METER 3 - third PZEM                       /dev/ttyAMA3  (UART3)   DB meter = 3
+METER 3                                    /dev/ttyAMA3  (UART3)   DB meter = 3
   PZEM 5V   ->  Pi pin 2 or 4  (5V, shared with meter 1 or 2)
   PZEM GND  ->  Pi pin 25  (GND)
   PZEM RX   ->  Pi pin 24  (GPIO8, TXD3)
